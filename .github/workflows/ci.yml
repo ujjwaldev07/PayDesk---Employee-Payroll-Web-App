@@ -1,0 +1,151 @@
+
+name: Employee Payroll - CI Pipeline
+
+on:
+  push:
+    branches: [main, master, develop]
+
+  pull_request:
+    branches: [main, master, develop]
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  # ==============================
+  # BACKEND CI
+  # ==============================
+
+  backend:
+    name: Backend Quality & Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify dependencies
+        run: npm ls --depth=0
+
+      - name: Check JavaScript syntax
+        run: |
+          find . -type f -name "*.js" \
+            -not -path "./node_modules/*" \
+            -not -path "./coverage/*" \
+            -print0 | xargs -0 -r -n 1 node --check
+
+      - name: Run backend linting
+        run: npm run lint --if-present
+
+      - name: Run backend tests
+        run: npm test --if-present
+        env:
+          NODE_ENV: test
+
+      - name: Security audit
+        run: npm audit --omit=dev --audit-level=high
+
+
+  # ==============================
+  # FRONTEND CI
+  # ==============================
+
+  frontend:
+    name: Frontend Quality & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify dependencies
+        run: npm ls --depth=0
+
+      - name: Run frontend linting
+        run: npm run lint --if-present
+
+      - name: Run type checking
+        run: npm run typecheck --if-present
+
+      - name: Run frontend tests
+        run: npm test --if-present
+        env:
+          CI: true
+
+      - name: Security audit
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Generate production build
+        run: npm run build
+
+      - name: Verify build output
+        run: |
+          test -f dist/index.html
+          du -sh dist
+
+      - name: Upload production build
+        uses: actions/upload-artifact@v4
+        with:
+          name: payroll-frontend-build
+          path: frontend/dist/
+          retention-days: 7
+          if-no-files-found: error
+
+
+  # ==============================
+  # FINAL CI STATUS
+  # ==============================
+
+  ci-status:
+    name: Final CI Status
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    if: always()
+
+    steps:
+      - name: Verify pipeline status
+        run: |
+          if [[ "${{ needs.backend.result }}" != "success" || \
+                "${{ needs.frontend.result }}" != "success" ]]; then
+            echo "CI pipeline failed."
+            exit 1
+          fi
+
+          echo "All CI checks passed successfully."
