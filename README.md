@@ -111,7 +111,7 @@ npm install
 Create `client/.env`:
 
 ```dotenv
-VITE_API_URL=http://localhost:5000
+VITE_API_URL=your_backend_url
 ```
 
 ```bash
